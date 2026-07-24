@@ -42,6 +42,11 @@ namespace AcesOverTheLines.Game
         // fire/throttle key mashed at the moment of death can't skip the
         // banner before the player reads it.
         [SerializeField] float restartHoldoffS = 1f;
+        // Brief slow-motion beat when the outcome lands, so the kill (or
+        // your own demise) registers before normal speed resumes. Duration
+        // is real time; scale 1 disables the effect.
+        [SerializeField] float outcomeSlowMoScale = 0.4f;
+        [SerializeField] float outcomeSlowMoDurationS = 1.5f;
 
         Outcome _outcome = Outcome.Undecided;
         string _banner = "";
@@ -75,6 +80,7 @@ namespace AcesOverTheLines.Game
 
             _outcome = resolved;
             _outcomeAtRealtime = Time.realtimeSinceStartup;
+            Time.timeScale = Mathf.Clamp(outcomeSlowMoScale, 0.1f, 1f);
             switch (resolved)
             {
                 case Outcome.Victory:
@@ -95,12 +101,29 @@ namespace AcesOverTheLines.Game
         void Update()
         {
             if (_outcome == Outcome.Undecided) return;
-            if (Time.realtimeSinceStartup - _outcomeAtRealtime < restartHoldoffS) return;
+
+            float sinceOutcome = Time.realtimeSinceStartup - _outcomeAtRealtime;
+            if (Time.timeScale < 1f && sinceOutcome >= outcomeSlowMoDurationS)
+            {
+                Time.timeScale = 1f;
+            }
+
+            if (sinceOutcome < restartHoldoffS) return;
             var kb = Keyboard.current;
             if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame))
             {
+                // timeScale survives scene loads — restore it before the
+                // reload or the fresh dogfight starts in slow motion.
+                Time.timeScale = 1f;
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
             }
+        }
+
+        // Safety net: never leave a modified timeScale behind (editor
+        // stop, scene swap from elsewhere).
+        void OnDestroy()
+        {
+            Time.timeScale = 1f;
         }
 
         // Ground-contact crash registration plus wreck freeze. The freeze

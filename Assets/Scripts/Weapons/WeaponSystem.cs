@@ -51,6 +51,10 @@ namespace AcesOverTheLines.Weapons
         // componentName). HitMarkers subscribes from the UI assembly.
         public event System.Action<Vector3, string> OnHit;
 
+        // Fired once per round leaving a muzzle, with the world-space mount
+        // position. AircraftAudio subscribes for per-shot gun reports.
+        public event System.Action<Vector3> OnShotFired;
+
         void Awake()
         {
             // Self-init only if no caller provided the loadout yet — keeps
@@ -278,6 +282,7 @@ namespace AcesOverTheLines.Weapons
                 Vector3 mountWorld = aircraftPos + aircraftRot * _bodyMounts[i];
                 FireBullet(shot, mountWorld, forwardWorld, rightWorld, upWorld, aircraftVel, aircraftPos);
                 EmitMuzzleFlash(mountWorld + forwardWorld * 0.55f);
+                OnShotFired?.Invoke(mountWorld);
                 Fired++;
             }
 
