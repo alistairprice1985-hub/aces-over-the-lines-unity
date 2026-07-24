@@ -780,7 +780,7 @@ MonoBehaviour:
   patrolCruisePitchRad: 0.05
   patrolAirspeedMs: 55
   climbPitchRad: 0.3
-  climbAirspeedMs: 45
+  climbAirspeedMs: 60
   farFireRangeM: 300
   farFireDeflectionDeg: 25
   closeFireRangeM: 100
@@ -1067,6 +1067,7 @@ GameObject:
   m_Component:
   - component: {fileID: 987438113}
   - component: {fileID: 987438112}
+  - component: {fileID: 987438114}
   m_Layer: 0
   m_Name: DogfightSystems
   m_TagString: Untagged
@@ -1091,6 +1092,24 @@ MonoBehaviour:
   lowDamageFraction: 0.4
   mediumDamageFraction: 0.8
   highDamageFraction: 1.5
+--- !u!114 &987438114
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 987438111}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6845725e2aa7f4a971e3006e32258544, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: AcesOverTheLines.Game::AcesOverTheLines.Game.GameManager
+  player: {fileID: 1110500282}
+  playerInput: {fileID: 1110500288}
+  enemy: {fileID: 567308687}
+  groundHeightM: 0
+  groundContactClearanceM: 1.6
+  restartHoldoffS: 1
 --- !u!4 &987438113
 Transform:
   m_ObjectHideFlags: 0
