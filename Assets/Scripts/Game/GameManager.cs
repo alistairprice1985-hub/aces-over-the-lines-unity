@@ -33,6 +33,10 @@ namespace AcesOverTheLines.Game
         [SerializeField] AircraftController player;
         [SerializeField] FlightInput playerInput;
         [SerializeField] AircraftController enemy;
+        // Optional bonus objective (Phase E). Destroying it never ends the
+        // sortie by itself — balloon busting is recorded in the outcome
+        // banner as a credited extra, WW1-style.
+        [SerializeField] ObservationBalloon balloon;
 
         // Flat-plane terrain height. Replace with a terrain raycast when
         // real terrain lands.
@@ -95,6 +99,10 @@ namespace AcesOverTheLines.Game
                     _banner = "MUTUAL DESTRUCTION";
                     _detail = $"You: {ReasonFor(player)}. {enemy.Config.Name}: {ReasonFor(enemy)}.";
                     break;
+            }
+            if (balloon != null && balloon.Destroyed)
+            {
+                _detail += "  Observation balloon destroyed — extra victory credited.";
             }
         }
 

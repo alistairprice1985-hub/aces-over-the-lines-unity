@@ -4,6 +4,7 @@
     "references": [
         "AcesOverTheLines.Flight",
         "AcesOverTheLines.Input",
+        "AcesOverTheLines.Weapons",
         "Unity.InputSystem"
     ],
     "includePlatforms": [],

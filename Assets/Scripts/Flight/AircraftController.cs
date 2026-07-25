@@ -21,6 +21,13 @@ namespace AcesOverTheLines.Flight
         // The playtest harness sets a nonzero seed via reflection before
         // Awake so those branches are reproducible per scenario.
         [SerializeField] int rngSeed = 0;
+        // Phase E: player aircraft selection. The preflight menu stores the
+        // chosen roster id here — static so it survives the scene reload
+        // that applies it — and only controllers with the flag set consume
+        // it. The flag is enabled on the player aircraft alone, so AI
+        // aircraft ignore the pending selection.
+        public static string PendingPlayerAircraftId;
+        [SerializeField] bool acceptPlayerAircraftOverride = false;
         [SerializeField] bool useStubControls = false;
         [SerializeField, Range(0f, 1f)] float stubThrottle = 0.7f;
         [SerializeField, Range(-1f, 1f)] float stubElevator = 0f;
@@ -34,6 +41,7 @@ namespace AcesOverTheLines.Flight
         AircraftHitboxes _hitboxes;
 
         public AircraftEntity Entity => _entity;
+        public string AircraftId => aircraftId;
         public AircraftConfig Config => _entity != null ? _entity.Config : AircraftRoster.GetAircraftConfig(aircraftId);
         // Latest ControlInput passed to the flight model. HUD reads this so
         // it doesn't have to call ReadControls() itself (which would advance
@@ -42,6 +50,10 @@ namespace AcesOverTheLines.Flight
 
         void Awake()
         {
+            if (acceptPlayerAircraftOverride && !string.IsNullOrEmpty(PendingPlayerAircraftId))
+            {
+                aircraftId = PendingPlayerAircraftId;
+            }
             _rb = GetComponent<Rigidbody>();
             // Interface lookup: finds any MonoBehaviour on this GameObject
             // implementing IFlightControlSource (e.g. FlightInput in the
