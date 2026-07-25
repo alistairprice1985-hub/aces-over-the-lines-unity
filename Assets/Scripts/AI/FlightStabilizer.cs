@@ -31,6 +31,14 @@ namespace AcesOverTheLines.AI
         public class Pid
         {
             public double Kp, Ki, Kd;
+
+            // Anti-windup: cap on |Ki * integral| (the integral's output
+            // contribution). Without it a sustained error winds the
+            // integral far past the actuator range and the output stays
+            // saturated long after the error reverses. PositiveInfinity
+            // disables the clamp. Only meaningful when Ki > 0.
+            public double IntegralContributionLimit = double.PositiveInfinity;
+
             double _integral, _prevError;
 
             public Pid(double kp, double ki, double kd) { Kp = kp; Ki = ki; Kd = kd; }
@@ -38,6 +46,12 @@ namespace AcesOverTheLines.AI
             public double Update(double error, double dt)
             {
                 _integral += error * dt;
+                if (Ki > 0.0 && !double.IsPositiveInfinity(IntegralContributionLimit))
+                {
+                    double cap = IntegralContributionLimit / Ki;
+                    if (_integral > cap) _integral = cap;
+                    else if (_integral < -cap) _integral = -cap;
+                }
                 double safeDt = dt > 1e-4 ? dt : 1e-4;
                 double deriv = (error - _prevError) / safeDt;
                 _prevError = error;
@@ -65,7 +79,12 @@ namespace AcesOverTheLines.AI
             // Starting gains (Round 5 Commit 1). Tuning happens in Commit 4.
             RollPid     = new Pid(2.0, 0.0, 0.4);
             PitchPid    = new Pid(1.5, 0.0, 0.3);
-            ThrottlePid = new Pid(0.05, 0.01, 0.0);
+            // Integral contribution capped at 1.0 — a full throttle unit.
+            // While the error keeps one sign the output is saturated either
+            // way, so behaviour only differs after a sign flip: the
+            // throttle now unwinds promptly instead of riding a wound-up
+            // integral. Roll/pitch have Ki = 0 and are unaffected.
+            ThrottlePid = new Pid(0.05, 0.01, 0.0) { IntegralContributionLimit = 1.0 };
         }
 
         public void Reset()

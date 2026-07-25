@@ -16,6 +16,10 @@ namespace AcesOverTheLines.Weapons
     public class WeaponSystem : MonoBehaviour
     {
         [SerializeField] string enemyHitboxLayer = "EnemyHitbox";
+        // Inert-impact layer: bullets raycast against it and die on contact
+        // with no damage (Bullet.Step's no-receiver path). Keeps rounds from
+        // flying through the ground and out to max range.
+        [SerializeField] string terrainLayer = "Terrain";
         [SerializeField] int tracerPoolSize = 16;
         [SerializeField] int muzzleFlashPoolSize = 16;
         [SerializeField] int sparkPoolSize = 16;
@@ -62,8 +66,16 @@ namespace AcesOverTheLines.Weapons
             // The usual path is AircraftController.Awake calling
             // Initialize(geometryKind, gunSpecs).
             _rb = GetComponent<Rigidbody>();
-            int layer = LayerMask.NameToLayer(enemyHitboxLayer);
-            _hitboxMask = layer >= 0 ? (1 << layer) : 0;
+            _hitboxMask = ComputeRaycastMask();
+        }
+
+        int ComputeRaycastMask()
+        {
+            int hitboxLayer = LayerMask.NameToLayer(enemyHitboxLayer);
+            int mask = hitboxLayer >= 0 ? (1 << hitboxLayer) : 0;
+            int terrain = LayerMask.NameToLayer(terrainLayer);
+            if (terrain >= 0) mask |= 1 << terrain;
+            return mask;
         }
 
         // Called by AircraftController (Flight assembly) with the converted
@@ -74,8 +86,7 @@ namespace AcesOverTheLines.Weapons
             _initialized = true;
 
             if (_rb == null) _rb = GetComponent<Rigidbody>();
-            int layer = LayerMask.NameToLayer(enemyHitboxLayer);
-            _hitboxMask = layer >= 0 ? (1 << layer) : 0;
+            _hitboxMask = ComputeRaycastMask();
 
             _guns = new List<Gun>(gunSpecs.Count);
             _bodyMounts = new List<Vector3>(gunSpecs.Count);

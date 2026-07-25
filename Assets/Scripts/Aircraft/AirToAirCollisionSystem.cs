@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using AcesOverTheLines.Flight;
 using AcesOverTheLines.Weapons;
@@ -26,8 +27,15 @@ namespace AcesOverTheLines.Aircraft
         [SerializeField] double lowDamageFraction = 0.40;
         [SerializeField] double mediumDamageFraction = 0.80;
         [SerializeField] double highDamageFraction = 1.50;
+        // Damage tiers are PER CONTACT, not per tick: at the 120 Hz physics
+        // rate an overlap that persists even 3 ticks used to apply the tier
+        // three times (25 ms of touching = guaranteed destruction, making
+        // the low-speed "brush" tier meaningless). Each aircraft pair now
+        // takes tier damage at most once per cooldown window.
+        [SerializeField] float pairDamageCooldownS = 0.5f;
 
         AircraftHitboxes[] _all;
+        readonly Dictionary<(int, int), float> _lastPairDamageTime = new Dictionary<(int, int), float>();
 
         void Awake()
         {
@@ -57,6 +65,13 @@ namespace AcesOverTheLines.Aircraft
         {
             if (a == null || b == null) return;
             if (a.Hitboxes == null || b.Hitboxes == null) return;
+
+            var pairKey = PairKey(a.GetInstanceID(), b.GetInstanceID());
+            if (_lastPairDamageTime.TryGetValue(pairKey, out float lastHit)
+                && !CooldownElapsed(lastHit, Time.time, pairDamageCooldownS))
+            {
+                return;
+            }
 
             var aRb = a.GetComponent<Rigidbody>();
             var bRb = b.GetComponent<Rigidbody>();
@@ -104,8 +119,25 @@ namespace AcesOverTheLines.Aircraft
                 {
                     ApplyFallback(a, damageFrac);
                     ApplyFallback(b, damageFrac);
+                    anyHit = true;
                 }
             }
+
+            if (anyHit)
+            {
+                _lastPairDamageTime[pairKey] = Time.time;
+            }
+        }
+
+        // Order-independent pair key so (a,b) and (b,a) share a cooldown.
+        static (int, int) PairKey(int idA, int idB)
+        {
+            return idA < idB ? (idA, idB) : (idB, idA);
+        }
+
+        public static bool CooldownElapsed(float lastDamageTimeS, float nowS, float cooldownS)
+        {
+            return nowS - lastDamageTimeS >= cooldownS;
         }
 
         static void ApplyFallback(AircraftHitboxes h, double frac)
