@@ -9,6 +9,59 @@ This document is the design contract for the next slice. It is not a retrospecti
 
 ---
 
+## Addendum — 2026-07-25 (Phases 1–3 shipped; contract status)
+
+Everything below this addendum is preserved as written on 2026-05-16, but
+several of its claims are now historical. Corrections, in reading order:
+
+- **The §6 `DoEngage` rewrite landed** (`8364fcc`) and was then itself
+  **superseded** by the Phase 1 boom-and-zoom rewrite (`22b88f9`) and the
+  Phase 2 doctrine selector (`b1497c9`). The live Engage architecture is:
+  a 5 Hz selector switching between **BoomZoom** (perch-lead dive passes)
+  and **Angles** (sustained banked turn at corner speed), with hysteresis
+  and reverse-lockout. §6.2's Lead/Lag/Pure machinery survives only as
+  tested static helpers (`SelectPursuitMode`, `ComputePursuitPoint`) —
+  it is not in the runtime path.
+- **§3 "Multi-window firing is fixed" no longer holds.** Firing is now a
+  cone-latch: `entryConeDeg = 2°` to start a burst, `holdConeDeg = 4.5°`
+  to continue, `maxFireRangeM = 250 m` hard cap, `burstMinDuration =
+  0.4 s`. The three-window scheme (`ShouldFireMultiWindow`) is retired to
+  the museum statics. The burst-cadence fields (`burstOnS` / `burstOffS`)
+  were deleted with it.
+- **Scenario 1 (co-altitude decoy) is resolved** — the Phase 2 Angles
+  doctrine closes the pitch-off-line failure documented in CLAUDE.md's
+  Phase 1 notes; `PlaytestHarnessTests` asserts all five scenarios pass.
+- **Evade now has an entry** (Phase 3): Engage → Evade on a sustained
+  head-on merge (`IsHeadOnMerge`: geometric aspect < 30° — the AI on the
+  target's nose line, per the geometric-convention note in that method —
+  range < 350 m, closing > 60 m/s, two consecutive strategic ticks). This
+  wires the §6.2 "head-on convergence is Evade-mode behaviour" promise.
+  RTB remains a dead state.
+- **Skill tiers exist** (Phase 3, research note §5.3): a serialized
+  `skillTier` on `AIController` — Rookie / Veteran / Ace. **Veteran is the
+  identity tier**: the serialized defaults are the Veteran values and no
+  scaling is applied, so scenes and the harness are unchanged unless a
+  tier is explicitly selected. See `GetSkillTierParams` for the table.
+- **`frontHemisphereDeg` is gone** — detection has been unconditional
+  since the 2026-05-17 Issue-1 fix (§3's "widened to 360°" note refers to
+  a field that no longer exists).
+- **`ThrottlePid` gained anti-windup** (integral contribution capped at
+  1.0 throttle unit). §6.3's note about pure-pursuit airspeed capping to
+  avoid "throttle PID wind-up" predates this.
+- The current tunable surface is best read from `AIController.cs` itself
+  plus CLAUDE.md's Phase 1 constant table; §4's table below reflects the
+  2026-05-16 values and has drifted.
+
+**Verification debt:** the Phase 3 additions and the anti-windup change
+were designed to be no-ops for the five harness scenarios (identity tier;
+merge thresholds unreachable by the scripted trajectories; throttle output
+identical while saturated) but were authored without an editor run. Run
+the EditMode suite including `PlaytestHarnessTests` before further AI
+work, and treat any scenario regression as caused-here until proven
+otherwise.
+
+---
+
 ## 1. Snapshot
 
 The Fokker D.VII (AI) detects the Sopwith Camel (player) at any bearing within visual range, transitions Patrol → Engage, computes a lead-angle solution from muzzle velocity and target kinematics, drives bank and pitch setpoints into the FlightStabilizer, and fires through three deflection-gated windows. Tactical safeties (Climb, Disengage, Recover) operate above the engagement loop.

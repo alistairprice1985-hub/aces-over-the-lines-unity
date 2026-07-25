@@ -34,6 +34,10 @@ namespace AcesOverTheLines.Weapons
 
     // Per-shot info emitted by Gun.Tick when a round fires. The Bullet
     // class (in-flight projectile) is built from this + the aircraft pose.
+    // Dispersion is applied by WeaponSystem.FireBullet as a UNIFORM sample
+    // within ±DispersionRad on each lateral axis — a deliberate
+    // simplification (a Gaussian sampler was carried here unused and has
+    // been removed).
     public struct Shot
     {
         public bool Tracer;
@@ -41,7 +45,6 @@ namespace AcesOverTheLines.Weapons
         public double MuzzleVelocity;
         public double BaseDamage;
         public string GunMount;
-        public Func<(double x, double y)> GaussianSample;
     }
 
     public class Gun
@@ -115,7 +118,6 @@ namespace AcesOverTheLines.Weapons
             bool tracer = (_firedTotal % 5) == 0;
             if (tracer) _tracerTotal++;
 
-            Random rng = _rng;
             return new Shot
             {
                 Tracer = tracer,
@@ -123,20 +125,11 @@ namespace AcesOverTheLines.Weapons
                 MuzzleVelocity = Spec.MuzzleVelocityMS,
                 BaseDamage = Spec.DamagePerHitHp,
                 GunMount = Spec.Mount,
-                GaussianSample = () => (Gaussian(rng), Gaussian(rng)),
             };
         }
 
         // Test hooks.
         public void ForceJam() { _jammed = true; }
         public void SetRounds(int n) { _rounds = n; }
-
-        // Box-Muller-ish: cheap Gaussian. Returns approximately N(0, 1).
-        static double Gaussian(Random rng)
-        {
-            double u1 = 1.0 - rng.NextDouble();
-            double u2 = 1.0 - rng.NextDouble();
-            return Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
-        }
     }
 }

@@ -16,7 +16,8 @@ namespace AcesOverTheLines.PlaytestHarness
     //   * fixedDeltaTime is read ONCE at start.
     //   * AI clock is driven by an explicit `simulatedClock` counter injected
     //     via AIController.NowSecondsSource — never by editor wall-clock.
-    //   * AircraftEntity._rng is reseeded from scenario.Seed.
+    //   * AircraftEntity's RNG is seeded from scenario.Seed via the
+    //     AircraftController.rngSeed SerializeField (set pre-Awake).
     //   * No UnityEngine.Random anywhere in this file.
     //
     // The harness invokes private Unity lifecycle methods (Awake, FixedUpdate)
@@ -32,8 +33,7 @@ namespace AcesOverTheLines.PlaytestHarness
         static MethodInfo _aircraftAwake;
         static MethodInfo _aircraftFixedUpdate;
         static FieldInfo _aircraftInitialSpeed;
-        static FieldInfo _aircraftEntityField;
-        static FieldInfo _entityRngField;
+        static FieldInfo _aircraftRngSeed;
 
         const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
 
@@ -44,16 +44,14 @@ namespace AcesOverTheLines.PlaytestHarness
             _aircraftAwake       = typeof(AircraftController).GetMethod("Awake", PrivateInstance);
             _aircraftFixedUpdate = typeof(AircraftController).GetMethod("FixedUpdate", PrivateInstance);
             _aircraftInitialSpeed = typeof(AircraftController).GetField("initialSpeedMs", PrivateInstance);
-            _aircraftEntityField  = typeof(AircraftController).GetField("_entity", PrivateInstance);
-            _entityRngField       = typeof(AircraftEntity).GetField("_rng", PrivateInstance);
+            _aircraftRngSeed      = typeof(AircraftController).GetField("rngSeed", PrivateInstance);
 
             // Fail loud — a silent null here would cascade into a 130-tick no-op loop.
             if (_aiAwake == null) throw new InvalidOperationException("PlaytestRunner: AIController.Awake not found via reflection.");
             if (_aircraftAwake == null) throw new InvalidOperationException("PlaytestRunner: AircraftController.Awake not found via reflection.");
             if (_aircraftFixedUpdate == null) throw new InvalidOperationException("PlaytestRunner: AircraftController.FixedUpdate not found via reflection.");
             if (_aircraftInitialSpeed == null) throw new InvalidOperationException("PlaytestRunner: AircraftController.initialSpeedMs SerializeField not found.");
-            if (_aircraftEntityField == null) throw new InvalidOperationException("PlaytestRunner: AircraftController._entity field not found.");
-            if (_entityRngField == null) throw new InvalidOperationException("PlaytestRunner: AircraftEntity._rng field not found.");
+            if (_aircraftRngSeed == null) throw new InvalidOperationException("PlaytestRunner: AircraftController.rngSeed SerializeField not found.");
         }
 
         public static PlaytestResult Run(PlaytestScenario scenario)
@@ -103,19 +101,17 @@ namespace AcesOverTheLines.PlaytestHarness
                 var ai = aiGo.AddComponent<AIController>();
 
                 _aircraftInitialSpeed.SetValue(aircraftCtrl, scenario.AiSpeedMs);
+                // Seed AircraftEntity's RNG (spin/pilot-out/fuel-fire
+                // torques) BEFORE Awake — AircraftController forwards a
+                // nonzero rngSeed into the entity constructor, so the
+                // post-Awake private-field reseeding this harness used to
+                // do is gone. scenario.Seed is pinned nonzero (default 42).
+                _aircraftRngSeed.SetValue(aircraftCtrl, scenario.Seed);
 
                 // AircraftController.Awake builds AircraftEntity from transform
-                // pose + initialSpeedMs and sets rb.position/rotation/velocity.
+                // pose + initialSpeedMs + rngSeed and sets
+                // rb.position/rotation/velocity.
                 _aircraftAwake.Invoke(aircraftCtrl, null);
-
-                // Reseed AircraftEntity._rng so spin/pilot-out/fuel-fire
-                // branches (if they fire) produce identical torques across
-                // runs of the same scenario. See determinism contract above.
-                var entity = _aircraftEntityField.GetValue(aircraftCtrl);
-                if (entity != null)
-                {
-                    _entityRngField.SetValue(entity, new System.Random(scenario.Seed));
-                }
 
                 // Wire target BEFORE AIController.Awake so its
                 // FindWithTag("Player") branch is short-circuited.

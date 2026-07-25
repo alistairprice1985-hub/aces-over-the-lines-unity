@@ -42,7 +42,16 @@ namespace AcesOverTheLines.AI
         // branch of UpdateStateTransitions. See EvaluateEngageDoctrineSelector.
         internal enum EngageDoctrine { BoomZoom, Angles }
 
+        // Phase 3: pilot skill tier. Veteran is the IDENTITY tier — the
+        // serialized defaults below are the Veteran values and Awake applies
+        // no scaling for it, so existing scenes and the playtest harness
+        // (which instantiates with code defaults) behave byte-identically.
+        // Rookie/Ace scale reaction rate and gunnery discipline via
+        // GetSkillTierParams; see that method for the doctrine rationale.
+        public enum SkillTier { Rookie, Veteran, Ace }
+
         [SerializeField] Transform target;
+        [SerializeField] SkillTier skillTier = SkillTier.Veteran;
         [SerializeField] float decisionRateHz = 5f;
         [SerializeField] bool showAIDebug = true;
         // Diagnostic: log every state machine transition with range, altitude,
@@ -50,9 +59,10 @@ namespace AcesOverTheLines.AI
         // it without recompile; default off to avoid log spam in production.
         public bool logStateTransitions = false;
 
-        // Engagement geometry thresholds.
+        // Engagement geometry thresholds. (frontHemisphereDeg was removed —
+        // ShouldEnterEngageFromPatrol made detection unconditional in the
+        // 2026-05-17 Issue-1 fix and nothing read the field since.)
         [SerializeField] float visualRangeM = 1000f;
-        [SerializeField] float frontHemisphereDeg = 180f;  // 360° engagement awareness — engage any target within visual range
 
         // Setpoint clamps (per state).
         [SerializeField] float engageBankClampRad  = 0.7f;  // ±40° — leaves headroom below recoverBankTriggerRad=1.05 to avoid spurious Recover triggers
@@ -77,10 +87,6 @@ namespace AcesOverTheLines.AI
         [SerializeField] float closeFireDeflectionDeg = 15f;   // widened — allow close-range bursts during maneuver fights
         [SerializeField] float snapFireRangeM = 50f;
         [SerializeField] float snapFireDeflectionDeg = 60f;   // widened — WW1-realistic close-range spray fire
-
-        // Burst-fire cadence.
-        [SerializeField] float burstOnS = 0.3f;
-        [SerializeField] float burstOffS = 0.5f;
 
         // Disengage / energy / health thresholds.
         [SerializeField] float ammoLowFraction = 0.30f;
@@ -163,14 +169,13 @@ namespace AcesOverTheLines.AI
         AircraftController _ctrl;
         Rigidbody _rb;
         Rigidbody _targetRb;
+        WeaponSystem _weaponSystem;
         FlightStabilizer _stabilizer;
 
         State _state = State.Patrol;
         float _stateEnteredTime;
         float _lastDecisionTime;
         float _noFiringSolutionTime;
-        float _burstTimer;
-        bool _burstOn;
         float _engageEntryAltitude;
         float _lastCmdLogTime = -10f;
 
@@ -187,11 +192,18 @@ namespace AcesOverTheLines.AI
         // outside fire range" post-pass extension condition.
         float _engagePrevRange;
         bool _hasMadeFiringPass;
-        // Revision C: NowSeconds at which range last started opening (or
-        // 0 if range is currently closing). The post-pass extension fires
-        // only after range has been continuously opening for 1.5s, not on
-        // a single-frame jitter.
-        float _rangeOpeningSince;
+        // Revision C: NowSeconds at which range last started opening (null
+        // while range is closing). The post-pass extension fires only after
+        // range has been continuously opening for 1.5s, not on a
+        // single-frame jitter. Nullable rather than 0f-as-sentinel: the
+        // playtest harness clock starts at 0, so a real timestamp of 0
+        // must be distinguishable from "unset".
+        float? _rangeOpeningSince;
+
+        // Phase 3: head-on merge tracker (Engage → Evade). Counts
+        // consecutive strategic ticks of near-head-on closure; requiring 2
+        // (0.4 s at 5 Hz) filters single-tick geometry transients.
+        int _headOnTicks;
 
         // Phase 2 doctrine selector state. _engageDoctrine is the currently
         // committed doctrine; _doctrineCandidate / _doctrineCandidateSince
@@ -200,19 +212,20 @@ namespace AcesOverTheLines.AI
         // flapping between doctrines.
         EngageDoctrine _engageDoctrine = EngageDoctrine.BoomZoom;
         float _doctrineEnteredTime;
-        float _doctrineCandidateSince;
-        float _doctrineLastSwitch;
+        float? _doctrineCandidateSince;
+        float? _doctrineLastSwitch;
         // Latched timestamps for target-bank detection. _targetHardTurnSince
         // marks the rising edge when the target enters a > 30° bank;
         // _targetCalmSince marks the rising edge when the target falls
-        // back below that threshold. At most one is non-zero at any time.
+        // back below that threshold. At most one is non-null at any time.
+        // Nullable rather than 0f-as-sentinel — see _rangeOpeningSince.
         // _targetEverHardTurned is a sticky flag (reset only on Engage
         // entry) that prevents "target has extended" from firing against
         // a target that has never hard-turned in this engagement —
         // otherwise a never-banking decoy would trigger the condition
         // 4s after Engage entry and cancel any switch to Angles.
-        float _targetHardTurnSince;
-        float _targetCalmSince;
+        float? _targetHardTurnSince;
+        float? _targetCalmSince;
         bool _targetEverHardTurned;
 
         // Diagnostic state cached per-tick for the OnGUI overlay.
@@ -251,15 +264,26 @@ namespace AcesOverTheLines.AI
         // through public API.
         internal EngageDoctrine CurrentDoctrine => _engageDoctrine;
         internal float DoctrineEnteredTime => _doctrineEnteredTime;
-        internal float DoctrineCandidateSince => _doctrineCandidateSince;
-        internal float DoctrineLastSwitch => _doctrineLastSwitch;
-        internal float TargetHardTurnSince => _targetHardTurnSince;
+        internal float? DoctrineCandidateSince => _doctrineCandidateSince;
+        internal float? DoctrineLastSwitch => _doctrineLastSwitch;
+        internal float? TargetHardTurnSince => _targetHardTurnSince;
 
         void Awake()
         {
             _ctrl = GetComponent<AircraftController>();
             _rb = GetComponent<Rigidbody>();
+            _weaponSystem = GetComponent<WeaponSystem>();
             _stabilizer = new FlightStabilizer();
+
+            // Phase 3: apply the skill tier once, up front, by rewriting the
+            // affected tunables. Veteran is the identity mapping.
+            var tier = GetSkillTierParams(skillTier,
+                decisionRateHz, entryConeDeg, holdConeDeg, maxFireRangeM, burstMinDuration);
+            decisionRateHz   = tier.DecisionRateHz;
+            entryConeDeg     = tier.EntryConeDeg;
+            holdConeDeg      = tier.HoldConeDeg;
+            maxFireRangeM    = tier.MaxFireRangeM;
+            burstMinDuration = tier.BurstMinDuration;
             if (target == null)
             {
                 var playerGo = GameObject.FindWithTag("Player");
@@ -270,7 +294,7 @@ namespace AcesOverTheLines.AI
 
         void Start()
         {
-            var ws = GetComponent<WeaponSystem>();
+            var ws = _weaponSystem;
             if (ws != null && ws.Guns != null)
             {
                 _initialAmmoTotal = 0;
@@ -287,7 +311,6 @@ namespace AcesOverTheLines.AI
                 UpdateStateTransitions();
             }
 
-            UpdateBurst((float)dt);
             FlightSetpoint setpoint = ComputeDesiredSetpoint();
 
             ControlInput cmd = _rb != null
@@ -404,6 +427,37 @@ namespace AcesOverTheLines.AI
                     // timeout, collision avoidance, climb floor, ShouldDisengage).
                     EvaluateEngageDoctrineSelector();
 
+                    // Phase 3: head-on merge → Evade. §6.2 deferred head-on
+                    // convergence to Evade-mode behaviour; this wires that
+                    // entry. Thresholds are deliberately strict — the AI on
+                    // the target's nose line (geometric aspect < 30°, see
+                    // IsHeadOnMerge's convention note), inside a turn
+                    // radius, mutually closing far faster than any tail
+                    // chase can produce — and must hold for 2 consecutive
+                    // strategic ticks, so ordinary pursuit geometry
+                    // (including all five harness scenarios' scripted
+                    // trajectories) cannot trip it.
+                    float aspectDeg = ComputeAspectAngleDeg(
+                        target.rotation * new Vector3(1f, 0f, 0f),
+                        _rb.position - target.position);
+                    float closingSpeed = ComputeClosingSpeed(
+                        _rb.position, _rb.linearVelocity,
+                        target.position,
+                        _targetRb != null ? _targetRb.linearVelocity : Vector3.zero);
+                    if (IsHeadOnMerge(aspectDeg, range, closingSpeed))
+                    {
+                        _headOnTicks++;
+                        if (_headOnTicks >= 2)
+                        {
+                            TransitionIfChanged(State.Evade);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        _headOnTicks = 0;
+                    }
+
                     // Phase 1 boom-and-zoom: energy discipline.
                     // If the AI is more than 100m of energy DEFICIT AND
                     // the target is far enough (range > 800m) to climb-
@@ -434,8 +488,8 @@ namespace AcesOverTheLines.AI
                     // the selector switches back to BoomZoom when needed.
                     if (_engageDoctrine == EngageDoctrine.BoomZoom
                         && _hasMadeFiringPass && range > 250f
-                        && _rangeOpeningSince > 0f
-                        && (float)NowSeconds - _rangeOpeningSince >= 1.5f)
+                        && _rangeOpeningSince.HasValue
+                        && NowSeconds - _rangeOpeningSince.Value >= 1.5f)
                     {
                         TransitionIfChanged(State.Climb);
                         return;
@@ -528,16 +582,17 @@ namespace AcesOverTheLines.AI
                     ? Vector3.Distance(target.position, _rb.position)
                     : 0f;
                 _hasMadeFiringPass = false;
-                _rangeOpeningSince = 0f;
+                _rangeOpeningSince = null;
+                _headOnTicks = 0;
 
                 // Phase 2: reset doctrine selector. Each new engagement
                 // begins in BoomZoom; selector re-evaluates from scratch.
                 _engageDoctrine = EngageDoctrine.BoomZoom;
                 _doctrineEnteredTime = NowSeconds;
-                _doctrineCandidateSince = 0f;
-                _doctrineLastSwitch = 0f;
-                _targetHardTurnSince = 0f;
-                _targetCalmSince = 0f;
+                _doctrineCandidateSince = null;
+                _doctrineLastSwitch = null;
+                _targetHardTurnSince = null;
+                _targetCalmSince = null;
                 _targetEverHardTurned = false;
             }
 
@@ -734,11 +789,16 @@ namespace AcesOverTheLines.AI
                 airspeed = 55.0;                                 // close but off-axis: keep cruising
 
             // Revision C: track when range last started opening, for the
-            // state-machine's post-pass extension hysteresis.
-            if (closingRate < 0f && _rangeOpeningSince < 0.5f)
-                _rangeOpeningSince = (float)NowSeconds;
-            else if (closingRate >= 0f)
-                _rangeOpeningSince = 0f;
+            // state-machine's post-pass extension hysteresis. Latch on the
+            // rising edge only; clear whenever range closes again.
+            if (closingRate < 0f)
+            {
+                if (!_rangeOpeningSince.HasValue) _rangeOpeningSince = NowSeconds;
+            }
+            else
+            {
+                _rangeOpeningSince = null;
+            }
 
             // Track post-pass for the state-machine extension trigger.
             if (range < 250f) _hasMadeFiringPass = true;
@@ -886,27 +946,27 @@ namespace AcesOverTheLines.AI
             bool isBanked = targetBankDeg > 30f;
             if (isBanked)
             {
-                if (_targetHardTurnSince <= 0f) _targetHardTurnSince = NowSeconds;  // rising edge
-                _targetCalmSince = 0f;
+                if (!_targetHardTurnSince.HasValue) _targetHardTurnSince = NowSeconds;  // rising edge
+                _targetCalmSince = null;
             }
             else
             {
-                if (_targetCalmSince <= 0f) _targetCalmSince = NowSeconds;  // rising edge
-                _targetHardTurnSince = 0f;
+                if (!_targetCalmSince.HasValue) _targetCalmSince = NowSeconds;  // rising edge
+                _targetHardTurnSince = null;
             }
-            bool targetIsHardTurning = _targetHardTurnSince > 0f
-                && (NowSeconds - _targetHardTurnSince) > 2.0f;
+            bool targetIsHardTurning = _targetHardTurnSince.HasValue
+                && (NowSeconds - _targetHardTurnSince.Value) > 2.0f;
             if (targetIsHardTurning) _targetEverHardTurned = true;
             // "Target extended" only meaningful if the target was previously
             // hard-turning. A never-banking decoy doesn't count as having
             // extended from a turn.
             bool targetIsExtended = _targetEverHardTurned
-                && _targetCalmSince > 0f
-                && (NowSeconds - _targetCalmSince) > 4.0f;
+                && _targetCalmSince.HasValue
+                && (NowSeconds - _targetCalmSince.Value) > 4.0f;
 
             // 2. Reverse-lockout: skip evaluation entirely if a switch
             //    happened in the last 3 seconds.
-            if (_doctrineLastSwitch > 0f && (NowSeconds - _doctrineLastSwitch) < 3.0f)
+            if (_doctrineLastSwitch.HasValue && (NowSeconds - _doctrineLastSwitch.Value) < 3.0f)
                 return;
 
             // 3. Compute shared inputs.
@@ -944,21 +1004,21 @@ namespace AcesOverTheLines.AI
             //    before committing.
             if (candidate.HasValue && candidate.Value != _engageDoctrine)
             {
-                if (_doctrineCandidateSince <= 0f)
+                if (!_doctrineCandidateSince.HasValue)
                 {
                     _doctrineCandidateSince = NowSeconds;
                 }
-                else if ((NowSeconds - _doctrineCandidateSince) >= 1.0f)
+                else if ((NowSeconds - _doctrineCandidateSince.Value) >= 1.0f)
                 {
                     _engageDoctrine = candidate.Value;
                     _doctrineEnteredTime = NowSeconds;
                     _doctrineLastSwitch = NowSeconds;
-                    _doctrineCandidateSince = 0f;
+                    _doctrineCandidateSince = null;
                 }
             }
             else
             {
-                _doctrineCandidateSince = 0f;
+                _doctrineCandidateSince = null;
             }
         }
 
@@ -1017,21 +1077,6 @@ namespace AcesOverTheLines.AI
         }
 
         // ============================================================
-        // Burst-fire timer
-        // ============================================================
-
-        void UpdateBurst(float dt)
-        {
-            _burstTimer += dt;
-            float cycle = _burstOn ? burstOnS : burstOffS;
-            if (_burstTimer >= cycle)
-            {
-                _burstTimer = 0f;
-                _burstOn = !_burstOn;
-            }
-        }
-
-        // ============================================================
         // Disengage trigger (any 2 of 4 conditions)
         // ============================================================
 
@@ -1039,7 +1084,7 @@ namespace AcesOverTheLines.AI
         {
             int conditions = 0;
 
-            var ws = GetComponent<WeaponSystem>();
+            var ws = _weaponSystem;
             int currentAmmo = 0;
             if (ws != null && ws.Guns != null)
                 foreach (var g in ws.Guns) currentAmmo += g.Rounds;
@@ -1079,14 +1124,6 @@ namespace AcesOverTheLines.AI
             Vector3 bodyForward = _rb.rotation * new Vector3(1f, 0f, 0f);
             Vector3 toTarget = (target.position - _rb.position).normalized;
             return Vector3.Angle(bodyForward, toTarget);
-        }
-
-        float MuzzleVelocity()
-        {
-            var ws = GetComponent<WeaponSystem>();
-            if (ws != null && ws.Guns != null && ws.Guns.Count > 0)
-                return (float)ws.Guns[0].Spec.MuzzleVelocityMS;
-            return 820f; // sensible Vickers default
         }
 
         // ============================================================
@@ -1261,6 +1298,99 @@ namespace AcesOverTheLines.AI
             if (aspectDeg > 90f && rangeM > closeFireRangeM)            return PursuitMode.Lag;
             if (rangeM > 0.4f * visualRangeM && deltaE > 50.0)          return PursuitMode.Pure;
             return PursuitMode.Lead;
+        }
+
+        // ============================================================
+        // Phase 3 static helpers — skill tiers and head-on merge
+        // ============================================================
+
+        // Tier-scaled copies of the tunables a pilot's skill plausibly
+        // moves. Passed the current (serialized) values and returns the
+        // effective set, so the table reads as multipliers on Veteran.
+        public readonly struct SkillTierParams
+        {
+            public readonly float DecisionRateHz;
+            public readonly float EntryConeDeg;
+            public readonly float HoldConeDeg;
+            public readonly float MaxFireRangeM;
+            public readonly float BurstMinDuration;
+
+            public SkillTierParams(float decisionRateHz, float entryConeDeg,
+                float holdConeDeg, float maxFireRangeM, float burstMinDuration)
+            {
+                DecisionRateHz = decisionRateHz;
+                EntryConeDeg = entryConeDeg;
+                HoldConeDeg = holdConeDeg;
+                MaxFireRangeM = maxFireRangeM;
+                BurstMinDuration = burstMinDuration;
+            }
+        }
+
+        // Veteran is the identity (research note §5.3: the current AI is
+        // implicitly Veteran). Rookie reacts slower and fires at sloppy
+        // geometry from too far away — with straight-line ballistics that
+        // means more misses and wasted ammo, the historical rookie failure
+        // mode. Ace reacts faster and holds fire for firm close solutions
+        // (Boelcke Dictum #3: "fire only at close range, and only when
+        // your opponent is properly in your sights").
+        public static SkillTierParams GetSkillTierParams(SkillTier tier,
+            float decisionRateHz, float entryConeDeg, float holdConeDeg,
+            float maxFireRangeM, float burstMinDuration)
+        {
+            switch (tier)
+            {
+                case SkillTier.Rookie:
+                    return new SkillTierParams(
+                        decisionRateHz   * 0.6f,    // 5 Hz → 3 Hz reaction lag
+                        entryConeDeg     * 2.5f,    // fires at poorly aligned geometry
+                        holdConeDeg      * 2.0f,
+                        maxFireRangeM    * 1.4f,    // sprays from too far out
+                        burstMinDuration * 1.5f);   // long undisciplined bursts
+                case SkillTier.Ace:
+                    return new SkillTierParams(
+                        decisionRateHz   * 1.2f,    // 5 Hz → 6 Hz
+                        entryConeDeg     * 0.75f,   // only firm solutions
+                        holdConeDeg      * 0.9f,
+                        maxFireRangeM    * 0.6f,    // 250 m → 150 m discipline
+                        burstMinDuration);
+                case SkillTier.Veteran:
+                default:
+                    return new SkillTierParams(
+                        decisionRateHz, entryConeDeg, holdConeDeg,
+                        maxFireRangeM, burstMinDuration);
+            }
+        }
+
+        // Radial closing speed in m/s: positive when the two aircraft are
+        // approaching each other along the line between them.
+        public static float ComputeClosingSpeed(
+            Vector3 selfPos, Vector3 selfVel, Vector3 targetPos, Vector3 targetVel)
+        {
+            Vector3 toTarget = targetPos - selfPos;
+            float dist = toTarget.magnitude;
+            if (dist < 1e-3f) return 0f;
+            return -Vector3.Dot(toTarget / dist, targetVel - selfVel);
+        }
+
+        // Head-on merge predicate for the Engage → Evade entry.
+        //
+        // NOTE ON CONVENTION: ComputeAspectAngleDeg is pinned (by
+        // AIControllerTests.ComputeAspectAngleDeg_HeadOn_ReturnsZero) to
+        // the GEOMETRIC aspect angle — 0° = self ahead of the target on
+        // its nose line, 180° = directly astern. That is the INVERSE of
+        // the conventional dogfight aspect angle used in prose elsewhere.
+        //
+        // Thresholds chosen so only a genuine mutual head-on pass
+        // qualifies:
+        //   aspect < 30°     — attacker within 30° of the target's nose
+        //   range < 350 m    — inside roughly one turn radius
+        //   closing > 60 m/s — needs opposed velocity vectors; the fastest
+        //                      tail-chase closure this roster produces is
+        //                      ~25 m/s and a beam crossing ~50 m/s
+        // The FSM additionally requires 2 consecutive strategic ticks.
+        public static bool IsHeadOnMerge(float aspectDeg, float rangeM, float closingSpeedMs)
+        {
+            return aspectDeg < 30f && rangeM < 350f && closingSpeedMs > 60f;
         }
 
         // 2026-05-17 playtest fix (Issue 1). Patrol/Search → Engage policy.

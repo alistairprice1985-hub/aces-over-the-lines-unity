@@ -18,8 +18,7 @@ first scenario invocation if a name has changed.
 | `AircraftController`  | `Awake`               | private method      | Manual lifecycle (EditMode skips MonoBehaviour Awake)|
 | `AircraftController`  | `FixedUpdate`         | private method      | Per-tick simulation step                            |
 | `AircraftController`  | `initialSpeedMs`      | private SerializeField | Set per scenario before Awake                    |
-| `AircraftController`  | `_entity`             | private field       | Reach the AircraftEntity to reseed its RNG          |
-| `AircraftEntity`      | `_rng`                | private readonly field | Reseed from `scenario.Seed` (see RNG note below) |
+| `AircraftController`  | `rngSeed`             | private SerializeField | Set from `scenario.Seed` before Awake (see RNG note below) |
 | `AIController`        | `Awake`               | private method      | Manual lifecycle (EditMode skips MonoBehaviour Awake)|
 | `AIController`        | `_diagPursuitMode`    | private field       | Telemetry sampling (pursuit mode per tick)          |
 | `AIController`        | `_diagDeltaE`         | private field       | Telemetry sampling (ΔE per tick)                    |
@@ -35,25 +34,21 @@ depend on any of these names.**
 reflection because it has a dedicated unit test in
 `AIControllerTests.NowSecondsSource_WhenOverridden_DrivesEngageDwell`.
 
-## AircraftEntity unseeded `System.Random`
+## AircraftEntity RNG seeding
 
-`AircraftEntity` instantiates an unseeded `System.Random` in its default
-constructor path (`Assets/Scripts/Flight/AircraftEntity.cs`, the
-`_rng = rng ?? new System.Random()` line). The constructor accepts an optional
-seeded `rng` parameter but `AircraftController.Awake` does not pass one.
+`AircraftController` carries a serialised `rngSeed` field (default 0 =
+unseeded / nondeterministic — the gameplay default) and forwards a nonzero
+seed into `AircraftEntity`'s constructor. The RNG only fires under spin /
+pilot-out / fuel-fire branches, but seeding matters for determinism in
+scenarios that provoke those states (HardEvader and LevelOrbit are highest
+risk).
 
-The playtest harness papers over this via reflection seeding from
-`scenario.Seed` after `Awake` returns. The RNG is latent under normal pursuit
-scenarios — it only fires under spin / pilot-out / fuel-fire branches — but
-reseeding is necessary for determinism robustness in scenarios that provoke
-those states (HardEvader and LevelOrbit are highest risk).
-
-**If you fold seed-passing into AircraftEntity's constructor properly in a
-future cleanup (e.g., adding a serialisable seed field to AircraftController
-and forwarding it to the entity constructor), the harness's reflection seeding
-becomes redundant and can be removed.** Search `Assets/Tests/PlaytestHarness/
-PlaytestRunner.cs` for `_entityRngField` / `_rng` and delete the relevant
-block.
+The playtest harness sets `rngSeed` from `scenario.Seed` via reflection
+BEFORE invoking `Awake` (see the table above). `scenario.Seed` defaults to
+42 and must stay nonzero — a zero seed silently means "unseeded". The old
+post-Awake reflection reseeding of `AircraftEntity._rng` was removed when
+seed-forwarding landed; `Gun` and `WeaponSystem` dispersion RNGs remain
+unseeded (bullets are outside the harness's determinism contract).
 
 ## Phase 1 Engage doctrine — load-bearing thresholds
 

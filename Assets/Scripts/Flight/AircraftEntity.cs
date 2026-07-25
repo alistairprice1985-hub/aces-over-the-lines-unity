@@ -84,7 +84,15 @@ namespace AcesOverTheLines.Flight
                 0f,
                 (float)(-Math.Sin(heading) * config.TopSpeedMS * 0.6));
 
-            rb.mass = (float)config.MassKg;
+            // Match the formula the update loop maintains (EmptyMassKg +
+            // fuel). Constructing with the gross MassKg left a mass
+            // discontinuity on the first powered tick — the update loop
+            // rewrote it to EmptyMassKg + FuelKg before the first physics
+            // integration, so all flight tuning was calibrated against
+            // this value; the constructor now agrees with it. The gross
+            // MassKg remains the basis for the inertia tensor above (also
+            // a calibrated choice — do not change one without the other).
+            rb.mass = (float)(config.EmptyMassKg + config.FuelCapacityKg);
             rb.position = initPos;
             rb.rotation = orientation;
             rb.linearVelocity = initVel;

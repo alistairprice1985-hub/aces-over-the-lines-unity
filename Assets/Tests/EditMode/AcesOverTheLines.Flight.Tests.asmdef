@@ -8,6 +8,8 @@
         "AcesOverTheLines.Aircraft",
         "AcesOverTheLines.UI",
         "AcesOverTheLines.AI",
+        "AcesOverTheLines.Game",
+        "AcesOverTheLines.Audio",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

@@ -16,6 +16,11 @@ namespace AcesOverTheLines.Flight
         [SerializeField] float initialAltitudeM = 1500f;
         [SerializeField] float initialHeadingDeg = 0f;
         [SerializeField] float initialSpeedMs = 0f;
+        // Seed for AircraftEntity's RNG (spin / pilot-out / fuel-fire
+        // torques). 0 = unseeded (nondeterministic, the gameplay default).
+        // The playtest harness sets a nonzero seed via reflection before
+        // Awake so those branches are reproducible per scenario.
+        [SerializeField] int rngSeed = 0;
         [SerializeField] bool useStubControls = false;
         [SerializeField, Range(0f, 1f)] float stubThrottle = 0.7f;
         [SerializeField, Range(-1f, 1f)] float stubElevator = 0f;
@@ -72,7 +77,8 @@ namespace AcesOverTheLines.Flight
                     0f,
                     (float)(-Math.Sin(headingRad) * initialSpeedMs));
             }
-            _entity = new AircraftEntity(config, _rb, position: pos, velocity: initialVel, heading: headingRad);
+            _entity = new AircraftEntity(config, _rb, position: pos, velocity: initialVel, heading: headingRad,
+                rng: rngSeed != 0 ? new System.Random(rngSeed) : null);
 
             // Wire weapons: convert Flight.GunSpec → Weapons.GunSpec and
             // hand the loadout to WeaponSystem. Done here (rather than in

@@ -48,7 +48,16 @@ namespace AcesOverTheLines.Weapons
                 receiver = hit.collider.GetComponent<IDamageReceiver>();
                 if (receiver == null)
                 {
-                    didHit = false;
+                    // Inert impact — terrain or any other non-damageable
+                    // collider in the mask. The round dies where it lands;
+                    // no damage, no hit event. (Previously the bullet flew
+                    // straight through, which let rounds pass under the
+                    // ground and out to max range.)
+                    DistanceTraveled += hit.distance;
+                    Position = hit.point;
+                    Expired = true;
+                    if (TracerMesh != null) TracerMesh.transform.position = Position;
+                    return null;
                 }
                 else
                 {
