@@ -174,6 +174,16 @@ namespace AcesOverTheLines.AI
         // (target alt − climbFloorBelowTargetM), never below the hard deck.
         [SerializeField] float climbFloorBelowTargetM = 150f;  // how far below a low target the AI may fight
         [SerializeField] float climbFloorHardDeckM    = 250f;  // absolute minimum floor, just above energyLowAltitudeM
+        // Second live-playtest fix (2026-07-25): the descent-rate floor
+        // (climbFloorVy = -20) aborted every committed dive from altitude
+        // advantage — descending 1000m → 500m the AI hit -20 m/s within
+        // seconds and bounced to Climb, stepping down ~40m per cycle for
+        // two minutes instead of executing one attacking dive. While WELL
+        // ABOVE the target the AI is converting altitude on purpose, so a
+        // steeper floor applies (the legacy committed-dive value); the
+        // shallow -20 floor still guards the co-altitude/below regime.
+        [SerializeField] float diveCommitAboveTargetM = 100f;  // altitude advantage that marks a deliberate diving attack
+        [SerializeField] float diveCommitVy           = -45f;  // m/s — descent floor while in a committed dive
 
         AircraftController _ctrl;
         Rigidbody _rb;
@@ -535,7 +545,9 @@ namespace AcesOverTheLines.AI
                     // does not oscillate Engage↔Climb. The altitude floor is
                     // target-relative for low-flying targets — see
                     // EffectiveClimbFloor and the field comments.
-                    else if (_rb.linearVelocity.y <= climbFloorVy
+                    else if (_rb.linearVelocity.y <= EffectiveDescentFloor(
+                            _rb.position.y, target.position.y,
+                            diveCommitAboveTargetM, climbFloorVy, diveCommitVy)
                         || _rb.position.y <= EffectiveClimbFloor(
                             climbFloorAltitude, target.position.y,
                             climbFloorBelowTargetM, climbFloorHardDeckM))
@@ -991,18 +1003,29 @@ namespace AcesOverTheLines.AI
             float timeInDoctrine = NowSeconds - _doctrineEnteredTime;
             float aiAltitude = _rb.position.y;
 
-            // 4. Per-doctrine candidate evaluation.
+            // 4. Per-doctrine candidate evaluation. The altitude gates use
+            // the same target-relative floor as the Engage → Climb check —
+            // an absolute 700m locked the Angles doctrine out of low
+            // fights entirely (second live playtest: 60s of Lead-mode
+            // chasing at 450m, closed to 182m, no shot, stalemate
+            // Disengage — the sustained-turn doctrine built for exactly
+            // that chase could never engage below 700m). For targets at
+            // 850m+ the floor evaluates to the absolute 700m, so the
+            // harness scenarios and selector tests are unchanged.
+            float doctrineAltFloor = EffectiveClimbFloor(
+                climbFloorAltitude, target.position.y,
+                climbFloorBelowTargetM, climbFloorHardDeckM);
             EngageDoctrine? candidate = null;
             if (_engageDoctrine == EngageDoctrine.BoomZoom)
             {
                 bool stalemate = timeInDoctrine > 20f && _timeSinceFiringSolution > 12f;
-                bool safe = aiAltitude > 700f && deltaE > -100.0;
+                bool safe = aiAltitude > doctrineAltFloor && deltaE > -100.0;
                 if ((targetIsHardTurning || stalemate) && safe)
                     candidate = EngageDoctrine.Angles;
             }
             else // Angles
             {
-                bool altitudeBreach = aiAltitude < 700f;
+                bool altitudeBreach = aiAltitude < doctrineAltFloor;
                 bool energyDeficit = deltaE < -200.0;
                 // Iter #6: Angles stalemate bumped 30s/15s → 60s/30s.
                 // The shorter timers fired before Angles could complete a
@@ -1389,6 +1412,22 @@ namespace AcesOverTheLines.AI
             float absoluteFloorM, float targetAltM, float belowTargetM, float hardDeckM)
         {
             return Mathf.Max(hardDeckM, Mathf.Min(absoluteFloorM, targetAltM - belowTargetM));
+        }
+
+        // Engage → Climb descent-rate floor, altitude-advantage-aware. The
+        // shallow floor (-20 m/s) is correct at or near the target's
+        // altitude — sinking that fast there means the fight is going
+        // wrong. But while well ABOVE the target the AI is deliberately
+        // converting altitude into speed, and -20 m/s aborted every
+        // attacking dive within seconds (second live playtest: descending
+        // 1000m → 500m took ~10 truncated dive/climb cycles). Above
+        // (target + commitAboveM) the steeper committed-dive floor
+        // applies. Both floors are negative (descent rates).
+        public static float EffectiveDescentFloor(
+            float selfAltM, float targetAltM, float commitAboveM,
+            float shallowVy, float steepVy)
+        {
+            return selfAltM > targetAltM + commitAboveM ? steepVy : shallowVy;
         }
 
         // Radial closing speed in m/s: positive when the two aircraft are

@@ -78,6 +78,34 @@ namespace AcesOverTheLines.AI.Tests
                 AIController.EffectiveClimbFloor(700f, targetAltM: 50f, belowTargetM: 150f, hardDeckM: 250f), 1e-4f);
         }
 
+        // ---- Effective descent floor (second-live-playtest fix) ----
+
+        [Test]
+        public void DescentFloor_NearTargetAltitude_UsesShallowFloor()
+        {
+            // Co-altitude and perch-band geometry (all five harness
+            // scenarios, incl. the 60m perch) keep the -20 m/s floor.
+            Assert.AreEqual(-20f, AIController.EffectiveDescentFloor(
+                selfAltM: 1000f, targetAltM: 1000f, commitAboveM: 100f,
+                shallowVy: -20f, steepVy: -45f), 1e-4f);
+            Assert.AreEqual(-20f, AIController.EffectiveDescentFloor(
+                selfAltM: 1060f, targetAltM: 1000f, commitAboveM: 100f,
+                shallowVy: -20f, steepVy: -45f), 1e-4f);
+            Assert.AreEqual(-20f, AIController.EffectiveDescentFloor(
+                selfAltM: 900f, targetAltM: 1000f, commitAboveM: 100f,
+                shallowVy: -20f, steepVy: -45f), 1e-4f);
+        }
+
+        [Test]
+        public void DescentFloor_WellAboveTarget_AllowsCommittedDive()
+        {
+            // The live-playtest geometry: AI at 1000m diving on a player
+            // at 500m must be allowed a real attacking dive.
+            Assert.AreEqual(-45f, AIController.EffectiveDescentFloor(
+                selfAltM: 1000f, targetAltM: 500f, commitAboveM: 100f,
+                shallowVy: -20f, steepVy: -45f), 1e-4f);
+        }
+
         // ---- Closing speed ----
 
         [Test]
