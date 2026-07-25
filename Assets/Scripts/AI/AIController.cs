@@ -163,8 +163,17 @@ namespace AcesOverTheLines.AI
         [SerializeField] float maxFireRangeM    = 250f;    // metres — hard range cap for any firing
 
         [Header("Recovery floors")]
-        [SerializeField] float climbFloorAltitude = 700f;  // metres AGL — absolute altitude triggers Engage → Climb
+        [SerializeField] float climbFloorAltitude = 700f;  // metres AGL — altitude triggers Engage → Climb (target-relative when the target flies below it, see EffectiveClimbFloor)
         [SerializeField] float climbFloorVy       = -20f;  // m/s — descent rate triggers Engage → Climb (less negative than the legacy abandon trigger)
+        // First-live-playtest fix (2026-07-25): with the player spawning at
+        // 500m, the absolute 700m floor made the target unreachable — the
+        // AI dived toward the perch, tripped the floor within ~2s, climbed
+        // back to 701m (climbExitAltitudeM = 700 gives zero hysteresis),
+        // and looped Engage→Climb→Patrol forever without a single shot.
+        // When the target is below the floor, the floor drops to
+        // (target alt − climbFloorBelowTargetM), never below the hard deck.
+        [SerializeField] float climbFloorBelowTargetM = 150f;  // how far below a low target the AI may fight
+        [SerializeField] float climbFloorHardDeckM    = 250f;  // absolute minimum floor, just above energyLowAltitudeM
 
         AircraftController _ctrl;
         Rigidbody _rb;
@@ -519,13 +528,17 @@ namespace AcesOverTheLines.AI
                     {
                         TransitionIfChanged(State.Disengage);
                     }
-                    // Fix 5: Engage → Climb floor on absolute altitude or
-                    // descent rate. Replaces the legacy
-                    // (entryAltitudeDrop > 500m) OR (vy < -45m/s) predicate,
-                    // which only caught catastrophic descents. Below Fix 1
-                    // so a stalemated AI does not oscillate Engage↔Climb.
+                    // Fix 5: Engage → Climb floor on altitude or descent
+                    // rate. Replaces the legacy (entryAltitudeDrop > 500m)
+                    // OR (vy < -45m/s) predicate, which only caught
+                    // catastrophic descents. Below Fix 1 so a stalemated AI
+                    // does not oscillate Engage↔Climb. The altitude floor is
+                    // target-relative for low-flying targets — see
+                    // EffectiveClimbFloor and the field comments.
                     else if (_rb.linearVelocity.y <= climbFloorVy
-                        || _rb.position.y <= climbFloorAltitude)
+                        || _rb.position.y <= EffectiveClimbFloor(
+                            climbFloorAltitude, target.position.y,
+                            climbFloorBelowTargetM, climbFloorHardDeckM))
                     {
                         TransitionIfChanged(State.Climb);
                     }
@@ -1359,6 +1372,23 @@ namespace AcesOverTheLines.AI
                         decisionRateHz, entryConeDeg, holdConeDeg,
                         maxFireRangeM, burstMinDuration);
             }
+        }
+
+        // Engage → Climb altitude floor, target-aware. The absolute floor
+        // (700m) is the right energy-discipline behaviour when the fight is
+        // up high — regain altitude before re-committing. But when the
+        // TARGET flies below the floor, an absolute floor makes it
+        // unreachable: the AI dives, trips the floor seconds later, climbs
+        // back, and cycles Engage→Climb→Patrol forever (first live
+        // playtest, 2026-07-25 — player at 500m vs the 700m floor). So the
+        // effective floor follows a low target down, allowing pursuit to
+        // belowTargetM under it (enough to dive through and zoom), but
+        // never below the hard deck. For every harness scenario (targets
+        // at 1000m+) this returns the absolute floor unchanged.
+        public static float EffectiveClimbFloor(
+            float absoluteFloorM, float targetAltM, float belowTargetM, float hardDeckM)
+        {
+            return Mathf.Max(hardDeckM, Mathf.Min(absoluteFloorM, targetAltM - belowTargetM));
         }
 
         // Radial closing speed in m/s: positive when the two aircraft are

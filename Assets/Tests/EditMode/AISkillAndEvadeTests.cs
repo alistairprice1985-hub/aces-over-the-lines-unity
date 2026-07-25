@@ -46,6 +46,38 @@ namespace AcesOverTheLines.AI.Tests
             Assert.Less(ace.MaxFireRangeM, vet.MaxFireRangeM);        // Boelcke Dictum #3
         }
 
+        // ---- Effective climb floor (first-live-playtest fix) ----
+
+        [Test]
+        public void ClimbFloor_TargetAboveFloor_UsesAbsoluteFloor()
+        {
+            // Every harness scenario (targets at 1000m+) must see the
+            // absolute floor unchanged.
+            Assert.AreEqual(700f,
+                AIController.EffectiveClimbFloor(700f, targetAltM: 1000f, belowTargetM: 150f, hardDeckM: 250f), 1e-4f);
+            Assert.AreEqual(700f,
+                AIController.EffectiveClimbFloor(700f, targetAltM: 1500f, belowTargetM: 150f, hardDeckM: 250f), 1e-4f);
+        }
+
+        [Test]
+        public void ClimbFloor_LowTarget_FollowsTargetDown()
+        {
+            // Player at 500m (the scene spawn that exposed the bug): the
+            // floor must drop below the target so pursuit can commit.
+            float floor = AIController.EffectiveClimbFloor(700f, targetAltM: 500f, belowTargetM: 150f, hardDeckM: 250f);
+            Assert.AreEqual(350f, floor, 1e-4f);
+            Assert.Less(floor, 500f);
+        }
+
+        [Test]
+        public void ClimbFloor_VeryLowTarget_ClampsToHardDeck()
+        {
+            Assert.AreEqual(250f,
+                AIController.EffectiveClimbFloor(700f, targetAltM: 300f, belowTargetM: 150f, hardDeckM: 250f), 1e-4f);
+            Assert.AreEqual(250f,
+                AIController.EffectiveClimbFloor(700f, targetAltM: 50f, belowTargetM: 150f, hardDeckM: 250f), 1e-4f);
+        }
+
         // ---- Closing speed ----
 
         [Test]
