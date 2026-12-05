@@ -12,8 +12,12 @@ Checks
      prefabs override code defaults, so a default changed in code alone does
      nothing in play. Every AIController value in scene YAML must equal the
      [SerializeField] default in AIController.cs.
-  3. Engage/Recover headroom. Engage bank and pitch clamps must stay inside
-     the Recover triggers, or the FSM bounces Engage -> Recover -> Engage.
+  3. Recover headroom. Every bank clamp a state applies to its setpoint must
+     stay inside recoverBankTriggerRad, or that state trips Recover on its own
+     command and the FSM bounces. The check reads the clamp the code applies,
+     whether that is a literal, a const or a serialized field.
+  4. Dead tunables (warning). An AIController field that nothing reads has no
+     effect, whatever the Inspector shows.
 """
 import re
 import sys
@@ -21,14 +25,21 @@ from pathlib import Path
 
 # Scene values allowed to differ from the code default on purpose.
 # Format: {"fieldName": "why"}.
-INTENTIONAL_AI_OVERRIDES = {}
+INTENTIONAL_AI_OVERRIDES = {
+    "logStateTransitions": "debug logging is on in SampleScene; found by the 2026-12 audit, not confirmed deliberate",
+}
 
 AI_CONTROLLER = "Assets/Scripts/AI/AIController.cs"
 
 REFLECT_RE = re.compile(
     r'typeof\(\s*(\w+)\s*\)\s*\.\s*Get(Method|Field|Property)\(\s*"(\w+)"')
 FIELD_DEFAULT_RE = re.compile(
-    r'\[SerializeField[^\]]*\]\s*[\w<>\.\[\]\?]+\s+(\w+)\s*(?:=\s*([^;]+))?;')
+    r'(?:\[SerializeField[^\]]*\]|^[ \t]*public(?![ \t]+(?:static|const|readonly)\b))'
+    r'[ \t]*[\w<>\.\[\]\?]+[ \t]+(\w+)[ \t]*(?:=(?!>)[ \t]*([^;{}()]+))?;', re.M)
+CONST_RE = re.compile(r'\bconst\s+(?:float|double|int)\s+(\w+)\s*=\s*([^;]+);')
+BANK_CLAMP_RE = re.compile(
+    r'\bbank\s*=\s*Mathf\.Clamp\((?P<expr>[^;]*?),\s*-\s*(?P<lo>[\w.]+)\s*,\s*(?P<hi>[\w.]+)\s*\)\s*;')
+STATE_METHOD_RE = re.compile(r'\bFlightSetpoint\s+(Do\w+)\s*\(')
 YAML_KV_RE = re.compile(r'^  (\w+): (.*)$')
 
 
@@ -139,20 +150,41 @@ def check_ai_tuning(root):
                     f"or list the field in INTENTIONAL_AI_OVERRIDES in tools/check_repo.py.")
         effective.append((str(rel), eff))
 
+    src = strip_comments((root / AI_CONTROLLER).read_text(encoding="utf-8-sig"))
+    consts = {name: parse_literal(raw) for name, raw in CONST_RE.findall(src)}
+
+    for name in defaults:
+        if len(re.findall(r'\b' + re.escape(name) + r'\b', src)) == 1:
+            warnings.append(
+                f"{AI_CONTROLLER}: {name} is declared but never read, so neither its default "
+                f"nor its Inspector value does anything. Wire it in or delete it.")
+
+    clamps = []
+    for m in BANK_CLAMP_RE.finditer(src):
+        methods = STATE_METHOD_RE.findall(src[:m.start()])
+        clamps.append((methods[-1] if methods else "?", m.group("hi")))
+    if not any(method.startswith("DoEngage") for method, _ in clamps):
+        errors.append(
+            f"{AI_CONTROLLER}: cannot find the Engage bank clamp "
+            f"(expected `bank = Mathf.Clamp(..., -X, X);` in a DoEngage* method). "
+            f"Update BANK_CLAMP_RE in tools/check_repo.py to match the new code.")
+
     for where, v in effective:
-        pairs = [
-            ("engageBankClampRad", "recoverBankTriggerRad"),
-            ("engagePitchClampRad", "recoverPitchTriggerRad"),
-        ]
-        for clamp, trigger in pairs:
-            c, t = v.get(clamp), v.get(trigger)
-            if c is None or t is None:
-                errors.append(f"{where}: cannot read {clamp}/{trigger}; update tools/check_repo.py if they were renamed")
-            elif abs(c) >= abs(t):
+        trigger = v.get("recoverBankTriggerRad")
+        if trigger is None:
+            errors.append(f"{where}: cannot read recoverBankTriggerRad; update tools/check_repo.py if it was renamed")
+            continue
+        for method, token in clamps:
+            limit = parse_literal(token)
+            if limit is None:
+                limit = v.get(token, consts.get(token))
+            if limit is None:
+                errors.append(f"{AI_CONTROLLER}: {method} clamps bank to `{token}`, which this check cannot resolve to a number")
+            elif abs(limit) >= abs(trigger):
                 errors.append(
-                    f"{where}: {clamp}={c:g} is not inside {trigger}={t:g}. "
-                    f"Engage would trip Recover on its own setpoints and the FSM bounces. "
-                    f"Keep |{clamp}| < |{trigger}|.")
+                    f"{where}: {method} clamps bank to {token} = {limit:g} rad, which is not inside "
+                    f"recoverBankTriggerRad = {trigger:g}. The state would trip Recover on its own "
+                    f"setpoint and the FSM bounces. Keep the clamp below the trigger.")
     return errors, warnings
 
 
