@@ -483,7 +483,9 @@ namespace AcesOverTheLines.AI
                     // out productively, force Climb. Below 800m the AI
                     // commits despite deficit — extending the merge gives
                     // back kinetic energy from altitude trade.
-                    // Iteration rev-#8: added `range > 800f` gate.
+                    // Iteration rev-#8: added `range > 800f` gate. Pinned by
+                    // harness Scenario 4 (DivingExtender): without it the AI
+                    // loops Engage→Climb→Patrol every ~500ms and never pursues.
                     // Phase 2: gated behind BoomZoom doctrine. In Angles
                     // mode, energy management is the selector's job.
                     double selfEnergyE = ComputeEnergyState(_rb.position.y, _rb.linearVelocity.magnitude);

@@ -41,6 +41,9 @@ namespace AcesOverTheLines.PlaytestHarness
             Func<PlaytestResult, (bool, string)> passCriterion,
             int seed = 42)
         {
+            // AircraftController treats rngSeed == 0 as "unseeded", which
+            // would silently make the scenario nondeterministic.
+            if (seed == 0) throw new ArgumentOutOfRangeException(nameof(seed), "Scenario seed must be nonzero; 0 means unseeded.");
             Name = name;
             AiStart = aiStart;
             AiHeadingDeg = aiHeadingDeg;

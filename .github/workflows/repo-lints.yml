@@ -1,0 +1,19 @@
+# Static repo checks. Needs no Unity licence, so this job runs on every push
+# and pull request even while the EditMode job is waiting on UNITY_LICENSE.
+name: repo-lints
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 tools/test_check_repo.py
+      - run: python3 tools/check_repo.py
