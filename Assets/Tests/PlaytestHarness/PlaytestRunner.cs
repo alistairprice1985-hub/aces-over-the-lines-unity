@@ -19,6 +19,8 @@ namespace AcesOverTheLines.PlaytestHarness
     //   * AircraftEntity's RNG is seeded from scenario.Seed via the
     //     AircraftController.rngSeed SerializeField (set pre-Awake).
     //   * No UnityEngine.Random anywhere in this file.
+    //   * Out of contract: Gun / WeaponSystem dispersion RNGs stay unseeded,
+    //     so bullet scatter is not reproducible between runs.
     //
     // The harness invokes private Unity lifecycle methods (Awake, FixedUpdate)
     // by reflection. This is deliberate: it keeps production code free of

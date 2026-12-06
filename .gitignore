@@ -115,3 +115,6 @@ InitTestScene*.unity*
 # scenario test for post-run inspection; never committed.
 /[Aa]ssets/[Tt]ests/[Pp]laytest[Hh]arness/[Oo]utput/
 /[Aa]ssets/[Tt]ests/[Pp]laytest[Hh]arness/[Oo]utput.meta
+
+# Python bytecode from tools/
+__pycache__/
